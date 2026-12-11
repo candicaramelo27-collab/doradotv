@@ -18,10 +18,7 @@ Las nuevas versiones se instalan encima de la anterior: no hace falta desinstala
 
 ## Precio
 
-- **10 días de prueba gratis** con todas las funciones.
-- Después, **licencia de pago único de 2 €**, para siempre y para **2 aparatos**.
-- Se paga con **tarjeta, Apple Pay, Google Pay o PayPal** en **[la web de Dorado TV](https://doradotv.doradotv-servidor.workers.dev)**, o desde la app: **Ajustes → Licencia**, escaneando el código QR con el móvil.
-- **Sin MAC**: si reseteas la tele o cambias de aparato, vuelves a meter tu código. Puedes liberar aparatos en [Mi licencia](https://doradotv.doradotv-servidor.workers.dev/licencia).
+**Gratis.** Sin pagos, sin registro, sin anuncios y sin límite de aparatos.
 
 ## Qué incluye
 
@@ -37,7 +34,7 @@ Las nuevas versiones se instalan encima de la anterior: no hace falta desinstala
 
 ## Privacidad
 
-Las listas, usuarios y contraseñas se guardan solo en el aparato donde se añaden. La app no los envía a ningún servidor propio. Para comprobar la licencia solo envía un identificador anónimo del aparato, el modelo y la versión de la app.
+Las listas, usuarios y contraseñas se guardan solo en el aparato donde se añaden. La app no los envía a ningún servidor propio.
 
 ## Aviso
 
