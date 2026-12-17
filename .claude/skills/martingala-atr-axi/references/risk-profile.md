@@ -12,7 +12,7 @@ Si cambia un dato, se cambia aquí y en ningún otro sitio.
 | Corte de Centinela | 7% (385 USD) |
 | Plataforma real | MT4 (Axi Select real) |
 | Cuenta MT5 | tipo hedging |
-| Apalancamiento | escrito como "1.100" por el usuario; se interpreta 1:100 (confirmar) |
+| Apalancamiento | 1:100 |
 | Entorno de backtests | PC del usuario, MT5, con Claude Code en local |
 | Fuente de costes | Centinela y AlgoTap (programa de pago con datos de comisiones) |
 | Robots | máximo 3 |
@@ -21,7 +21,6 @@ Si cambia un dato, se cambia aquí y en ningún otro sitio.
 | Alcance | solo Forex y Axi Select |
 
 ## A confirmar (no asumir)
-- Apalancamiento exacto (1:100 u otro) y margen resultante.
 - Reglas de Axi sobre estrategias permitidas (martingala/grid/EAs), cuarentenas y fases.
 - Fórmula del Edge Score.
 
