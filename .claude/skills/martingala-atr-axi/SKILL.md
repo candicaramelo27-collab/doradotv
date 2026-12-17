@@ -39,12 +39,14 @@ Reglas generales (aplican a todas las fases):
 - **Puerta:** especificación sin casillas abiertas, aprobada por el usuario.
 
 ## Fase 3: Backtest por par en MT5
-- Datos externos (Dukascopy M1 o Darwinex a tick) como símbolos personalizados, con costes
-  reales de `costs.md`. IS 2021-01-01 a 2024-12-31; OOS 2025-01-01 a 2026-11-30, usado una sola vez.
+- Datos: `scripts/dukascopy_descargar.py` baja M1 de Dukascopy a CSV y `ea/CrearSimboloPersonalizado.mq5`
+  crea el símbolo personalizado (o Darwinex a tick). Costes reales de `costs.md`. IS 2021-01-01 a 2024-12-31; OOS 2025-01-01 a 2026-11-30, usado una sola vez.
   Elige zonas estables de parámetros, no picos.
 - Estrés: spread +50%, y los periodos de crisis disponibles.
 - El EA debe volcar a CSV `time,balance,equity` (ver strategy-spec.md) para la fase 4.
-- `scripts/tester.ini.template` sirve de base para lanzar el tester por línea de comandos.
+- `scripts/lanzar_tester.py` genera el `.ini` del Probador (backtest u optimización, con `InpCut` para las mitades) y puede lanzar el terminal.
+- El EA con `InpCut` vuelca las cifras de cada mitad a `Common\Files\MartingalaATR\frames.csv`;
+  `scripts/analizar_barrido.py` aplica el método de selección de strategy-spec.md.
 - **Puerta:** por par, el drawdown flotante del backtest y el peor stop de cesta
   caben en el presupuesto de riesgo; el TP supera claramente el coste (spread+comisión).
 

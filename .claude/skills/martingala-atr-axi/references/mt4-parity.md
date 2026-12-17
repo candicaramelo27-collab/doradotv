@@ -9,8 +9,8 @@ Aquí significa mismas operaciones sobre los mismos datos.
 - Un `.set` solo lleva entradas. El EA de MT4 es otro ejecutable (`.ex4`).
 
 ## Comprobaciones previas
-- Valores de RSI y ATR de ambas plataformas sobre la misma barra: comparar
-  numéricamente antes de dar nada por equivalente.
+- RSI y ATR se calculan a mano en ambos EA (Wilder, 500 velas cerradas). Comparar el valor de cada plataforma sobre la
+  misma barra con `scripts/indicadores_referencia.py` antes de dar nada por equivalente.
 - Hora del servidor y cierre de velas (H1/M30/M15) iguales en ambas.
 - Nombre, dígitos y tamaño de lote del símbolo.
 - MT5 en hedging.

@@ -1,15 +1,17 @@
 //+------------------------------------------------------------------+
 //| MartingalaATR.mq5                                                 |
 //| Implementa references/strategy-spec.md (v1). Cuenta HEDGING.      |
+//| RSI y ATR calculados a mano (Wilder) para paridad exacta con MQL4. |
 //| NO COMPILADO NI PROBADO TODAVIA: compilar en MetaEditor y revisar. |
 //+------------------------------------------------------------------+
 #property copyright "martingala-atr-axi"
-#property version   "1.00"
+#property version   "1.10"
 #property description "Cesta de promediado por ATR (v1). Lotes enteros, ATR congelado."
 
 #include <Trade/Trade.mqh>
 
 #define LEVELS 4
+#define HISTORY 500   // velas cerradas usadas para RSI y ATR
 
 input group "Identidad"
 input long            InpMagic               = 51001;
@@ -29,6 +31,8 @@ input double          InpLot2                = 0.02;
 input double          InpLot3                = 0.03;
 input double          InpLot4                = 0.05;
 
+input int             InpMinBarsBetween      = 0;     // velas de entrada minimas entre un nivel y el siguiente (0 = sin minimo)
+
 input group "Riesgo"
 input double          InpMaxBasketLossUsd    = 80.0;  // no abre si la perdida maxima calculada lo supera
 input double          InpCommissionPerLotUsd = 0.0;   // comision ida y vuelta por lote (de costs.md)
@@ -43,13 +47,16 @@ input group "Registro de equity (para portfolio_analysis.py)"
 input bool            InpLogEquity           = true;
 input int             InpLogSeconds          = 300;
 
+input group "Robustez (solo Probador)"
+input datetime        InpCut                 = 0;     // fecha que separa las dos mitades del IS (0 = sin mitades)
+
 input group "Criterio de optimizacion"
 input int             InpMinBaskets          = 100;   // minimo de cestas cerradas
 input double          InpOptMaxDdUsd         = 0.0;   // 0 = sin tope; si se supera, criterio = 0
 
 //--- estado
 CTrade   trade;
-int      g_hRsi = INVALID_HANDLE, g_hAtr = INVALID_HANDLE;
+ENUM_TIMEFRAMES g_atrTf = PERIOD_CURRENT;
 double   g_lots[LEVELS];
 datetime g_lastBar = 0, g_pauseUntil = 0, g_basketStart = 0;
 int      g_prevN = 0, g_syncedN = 0;
@@ -62,6 +69,11 @@ int      g_levelHits[LEVELS + 1];
 int      g_fh = INVALID_HANDLE;
 datetime g_lastLog = 0;
 double   g_minEq = DBL_MAX;
+//--- mitades del IS (Probador con InpCut)
+int      g_half = 0;
+double   h_peak[2], h_dd[2];
+double   g_minEqAll = DBL_MAX;
+int      g_frames = INVALID_HANDLE;
 
 struct Basket
   {
@@ -71,6 +83,7 @@ struct Basket
    double              avg;      // precio medio ponderado
    double              lots;
    datetime            first;
+   datetime            last;     // hora de la ultima entrada
    double              sl;       // SL del primer nivel
    double              tp;       // TP del primer nivel
   };
@@ -87,12 +100,44 @@ double NormLot(const double lot)
    return NormalizeDouble(v, 8);
   }
 
-bool Get1(const int handle, const int shift, double &v)
+//--- RSI de Wilder sobre velas CERRADAS de la temporalidad tf (semilla: media simple de los primeros 'period' cambios)
+bool CalcRsi(const ENUM_TIMEFRAMES tf, const int period, double &out)
   {
-   double b[1];
-   if(CopyBuffer(handle, 0, shift, 1, b) != 1) return false;
-   if(b[0] == EMPTY_VALUE) return false;
-   v = b[0];
+   MqlRates r[];
+   int n = CopyRates(_Symbol, tf, 1, HISTORY, r);   // indice 0 = la mas antigua
+   if(n < period * 3) return false;
+   double gain = 0.0, loss = 0.0;
+   for(int i = 1; i <= period; i++)
+     {
+      double d = r[i].close - r[i - 1].close;
+      if(d > 0.0) gain += d; else loss -= d;
+     }
+   gain /= period; loss /= period;
+   for(int i = period + 1; i < n; i++)
+     {
+      double d = r[i].close - r[i - 1].close;
+      gain = (gain * (period - 1) + (d > 0.0 ? d : 0.0)) / period;
+      loss = (loss * (period - 1) + (d < 0.0 ? -d : 0.0)) / period;
+     }
+   out = (loss == 0.0) ? 100.0 : 100.0 - 100.0 / (1.0 + gain / loss);
+   return true;
+  }
+
+//--- ATR de Wilder sobre velas CERRADAS (semilla: media simple de los primeros 'period' rangos verdaderos)
+bool CalcAtr(const ENUM_TIMEFRAMES tf, const int period, double &out)
+  {
+   MqlRates r[];
+   int n = CopyRates(_Symbol, tf, 1, HISTORY, r);
+   if(n < period * 3) return false;
+   double atr = 0.0;
+   for(int i = 1; i < n; i++)
+     {
+      double tr = MathMax(r[i].high - r[i].low,
+                  MathMax(MathAbs(r[i].high - r[i - 1].close), MathAbs(r[i].low - r[i - 1].close)));
+      if(i <= period) { atr += tr; if(i == period) atr /= period; }
+      else atr = (atr * (period - 1) + tr) / period;
+     }
+   out = atr;
    return true;
   }
 
@@ -142,9 +187,9 @@ double WorstCaseLoss(const bool buy, const double entry1, const double atr0)
 void ReadBasket(Basket &b)
   {
    b.n = 0; b.lots = 0.0; b.entry1 = 0.0; b.avg = 0.0; b.sl = 0.0; b.tp = 0.0;
-   b.type = POSITION_TYPE_BUY; b.first = 0;
+   b.type = POSITION_TYPE_BUY; b.first = 0; b.last = 0;
    double sumpv = 0.0;
-   long firstMsc = LONG_MAX;
+   long firstMsc = LONG_MAX, lastMsc = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
      {
       ulong t = PositionGetTicket(i);
@@ -155,6 +200,7 @@ void ReadBasket(Basket &b)
       double p = PositionGetDouble(POSITION_PRICE_OPEN);
       long   m = PositionGetInteger(POSITION_TIME_MSC);
       b.n++; b.lots += v; sumpv += v * p;
+      if(m > lastMsc) lastMsc = m;
       if(m < firstMsc)
         {
          firstMsc = m;
@@ -166,6 +212,7 @@ void ReadBasket(Basket &b)
         }
      }
    if(b.n > 0 && b.lots > 0.0) b.avg = sumpv / b.lots;
+   b.last = (datetime)(lastMsc / 1000);
   }
 
 //--- recupera ATR0: memoria, variable global o formula inversa desde el SL
@@ -231,7 +278,7 @@ void TryOpenBasket()
   {
    if(!EntryAllowed()) return;
    double rsi, atr;
-   if(!Get1(g_hRsi, 1, rsi) || !Get1(g_hAtr, 1, atr) || atr <= 0.0) return;
+   if(!CalcRsi(_Period, InpRsiPeriod, rsi) || !CalcAtr(g_atrTf, InpAtrPeriod, atr) || atr <= 0.0) return;
    bool buy;
    if(rsi <= InpRsiEntry)               buy = true;
    else if(rsi >= 100.0 - InpRsiEntry)  buy = false;
@@ -261,6 +308,7 @@ void TryOpenBasket()
 void TryNextLevel(const Basket &b)
   {
    if(b.n >= LEVELS || g_atr0 <= 0.0) return;
+   if(InpMinBarsBetween > 0 && iBarShift(_Symbol, _Period, b.last, false) < InpMinBarsBetween) return;
    bool buy = (b.type == POSITION_TYPE_BUY);
    double lvl = buy ? b.entry1 - b.n * InpDistAtr * g_atr0 : b.entry1 + b.n * InpDistAtr * g_atr0;
    MqlTick tk;
@@ -328,6 +376,18 @@ void LogEquity()
      }
   }
 
+//--- peor caida de cada mitad del IS (la segunda empieza de cero en InpCut)
+void TrackHalves()
+  {
+   double eq = AccountInfoDouble(ACCOUNT_EQUITY);
+   int h = (InpCut > 0 && TimeCurrent() >= InpCut) ? 1 : 0;
+   if(h != g_half) { g_half = h; h_peak[h] = eq; }
+   if(eq > h_peak[g_half]) h_peak[g_half] = eq;
+   double dd = h_peak[g_half] - eq;
+   if(dd > h_dd[g_half]) h_dd[g_half] = dd;
+   if(eq < g_minEqAll) g_minEqAll = eq;
+  }
+
 //+------------------------------------------------------------------+
 int OnInit()
   {
@@ -335,8 +395,8 @@ int OnInit()
      { Print("ERROR: la cuenta debe ser HEDGING."); return INIT_FAILED; }
    if(PeriodSeconds(_Period) < 900)
      { Print("ERROR: temporalidad minima M15."); return INIT_PARAMETERS_INCORRECT; }
-   ENUM_TIMEFRAMES atrTf = (InpAtrTf == PERIOD_CURRENT) ? _Period : InpAtrTf;
-   if(PeriodSeconds(atrTf) < PeriodSeconds(_Period))
+   g_atrTf = (InpAtrTf == PERIOD_CURRENT) ? _Period : InpAtrTf;
+   if(PeriodSeconds(g_atrTf) < PeriodSeconds(_Period))
      { Print("ERROR: la temporalidad del ATR no puede ser menor que la de entrada."); return INIT_PARAMETERS_INCORRECT; }
 
    double raw[LEVELS];
@@ -347,11 +407,6 @@ int OnInit()
       if(MathAbs(g_lots[k] - raw[k]) > 1e-9)
          Print("AVISO: lote nivel ", k + 1, " ajustado de ", raw[k], " a ", g_lots[k]);
      }
-
-   g_hRsi = iRSI(_Symbol, _Period, InpRsiPeriod, PRICE_CLOSE);
-   g_hAtr = iATR(_Symbol, atrTf, InpAtrPeriod);
-   if(g_hRsi == INVALID_HANDLE || g_hAtr == INVALID_HANDLE)
-     { Print("ERROR: no se pudieron crear los indicadores."); return INIT_FAILED; }
 
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetDeviationInPoints(20);
@@ -369,6 +424,8 @@ int OnInit()
       else Print("AVISO: no se pudo abrir ", fn);
      }
    ArrayInitialize(g_levelHits, 0);
+   double eq0 = AccountInfoDouble(ACCOUNT_EQUITY);
+   h_peak[0] = h_peak[1] = eq0; h_dd[0] = h_dd[1] = 0.0; g_half = 0; g_minEqAll = eq0;
    return INIT_SUCCEEDED;
   }
 
@@ -376,8 +433,6 @@ void OnDeinit(const int reason)
   {
    if(g_pauseUntil > 0) GlobalVariableSet(g_gvPrefix + "PAUSE", (double)(long)g_pauseUntil);
    if(g_fh != INVALID_HANDLE) { FileClose(g_fh); g_fh = INVALID_HANDLE; }
-   IndicatorRelease(g_hRsi);
-   IndicatorRelease(g_hAtr);
    PrintFormat("RESUMEN %s magic=%I64d: abiertas=%d TP=%d SL=%d otros=%d rechazadas_por_tope=%d | niveles alcanzados: N1=%d N2=%d N3=%d N4=%d",
                _Symbol, InpMagic, g_opened, g_tp, g_sl, g_other, g_skipCap,
                g_levelHits[1], g_levelHits[2], g_levelHits[3], g_levelHits[4]);
@@ -385,6 +440,7 @@ void OnDeinit(const int reason)
 
 void OnTick()
   {
+   TrackHalves();
    bool newBar = IsNewBar();
    Basket b;
    ReadBasket(b);
@@ -409,14 +465,79 @@ void OnTick()
    LogEquity();
   }
 
-//--- criterio personalizado para el optimizador: beneficio / drawdown de equity
+//--- criterio para el optimizador: beneficio / drawdown de equity
 double OnTester()
   {
    double profit = TesterStatistics(STAT_PROFIT);
    double dd     = TesterStatistics(STAT_EQUITY_DD);
-   if(g_tp + g_sl + g_other < InpMinBaskets) return 0.0;
-   if(InpOptMaxDdUsd > 0.0 && dd > InpOptMaxDdUsd) return 0.0;
-   if(profit <= 0.0) return 0.0;
-   return profit / MathMax(dd, 1.0);
+   int baskets = g_tp + g_sl + g_other;
+   double criterio = 0.0;
+   if(baskets >= InpMinBaskets && profit > 0.0 && !(InpOptMaxDdUsd > 0.0 && dd > InpOptMaxDdUsd))
+      criterio = profit / MathMax(dd, 1.0);
+
+   if(InpCut > 0)   // cifras de cada mitad, para scripts/analizar_barrido.py
+     {
+      double win[2] = {0.0, 0.0}, los[2] = {0.0, 0.0};
+      int ops[2] = {0, 0};
+      HistorySelect(0, TimeCurrent() + 86400);
+      for(int i = 0; i < HistoryDealsTotal(); i++)
+        {
+         ulong t = HistoryDealGetTicket(i);
+         long tipo = HistoryDealGetInteger(t, DEAL_TYPE);
+         if(tipo != DEAL_TYPE_BUY && tipo != DEAL_TYPE_SELL) continue;
+         int h = ((datetime)HistoryDealGetInteger(t, DEAL_TIME) < InpCut) ? 0 : 1;
+         double r = HistoryDealGetDouble(t, DEAL_PROFIT) + HistoryDealGetDouble(t, DEAL_SWAP)
+                  + HistoryDealGetDouble(t, DEAL_COMMISSION);
+         long e = HistoryDealGetInteger(t, DEAL_ENTRY);
+         if(e == DEAL_ENTRY_OUT || e == DEAL_ENTRY_OUT_BY) ops[h]++;
+         if(r > 0.0) win[h] += r; else los[h] -= r;
+        }
+      double d[12];
+      d[0]  = TesterStatistics(STAT_INITIAL_DEPOSIT);
+      d[1]  = win[0] - los[0];
+      d[2]  = win[1] - los[1];
+      d[3]  = ops[0];
+      d[4]  = ops[1];
+      d[5]  = los[0] > 0.0 ? win[0] / los[0] : (win[0] > 0.0 ? 99.0 : 0.0);
+      d[6]  = los[1] > 0.0 ? win[1] / los[1] : (win[1] > 0.0 ? 99.0 : 0.0);
+      d[7]  = h_dd[0];
+      d[8]  = h_dd[1];
+      d[9]  = MathMax(0.0, d[0] - g_minEqAll);   // peor perdida flotante desde el deposito
+      d[10] = g_sl;
+      d[11] = g_tp;
+      FrameAdd("mh", 1, criterio, d);
+     }
+   return criterio;
+  }
+
+void OnTesterInit()
+  {
+   FolderCreate("MartingalaATR", FILE_COMMON);
+   g_frames = FileOpen("MartingalaATR\\frames.csv", FILE_WRITE | FILE_CSV | FILE_ANSI | FILE_COMMON, ';');
+   if(g_frames != INVALID_HANDLE)
+      FileWrite(g_frames, "pasada", "deposito", "beneficio1", "beneficio2", "ops1", "ops2", "pf1", "pf2",
+                "dd1", "dd2", "perdida_max", "sl", "tp", "parametros");
+  }
+
+void OnTesterPass()
+  {
+   ulong pasada; string nombre; long id; double valor; double d[];
+   while(FrameNext(pasada, nombre, id, valor, d))
+     {
+      if(g_frames == INVALID_HANDLE || nombre != "mh" || ArraySize(d) < 12) continue;
+      string params[]; uint n = 0; string txt = "";
+      if(FrameInputs(pasada, params, n))
+         for(uint k = 0; k < n; k++) txt += (k > 0 ? "|" : "") + params[k];
+      FileWrite(g_frames, IntegerToString((long)pasada), DoubleToString(d[0], 2), DoubleToString(d[1], 2), DoubleToString(d[2], 2),
+                DoubleToString(d[3], 0), DoubleToString(d[4], 0), DoubleToString(d[5], 3), DoubleToString(d[6], 3),
+                DoubleToString(d[7], 2), DoubleToString(d[8], 2), DoubleToString(d[9], 2),
+                DoubleToString(d[10], 0), DoubleToString(d[11], 0), txt);
+     }
+  }
+
+void OnTesterDeinit()
+  {
+   OnTesterPass();
+   if(g_frames != INVALID_HANDLE) { FileClose(g_frames); g_frames = INVALID_HANDLE; }
   }
 //+------------------------------------------------------------------+
