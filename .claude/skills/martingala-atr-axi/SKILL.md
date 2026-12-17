@@ -39,9 +39,9 @@ Reglas generales (aplican a todas las fases):
 - **Puerta:** especificación sin casillas abiertas, aprobada por el usuario.
 
 ## Fase 3: Backtest por par en MT5
-- Modelo "Every tick based on real ticks", con costes reales de `costs.md`.
-- Entrenamiento y prueba separados (o walk-forward). Elige zonas estables de
-  parámetros, no picos.
+- Datos externos (Dukascopy M1 o Darwinex a tick) como símbolos personalizados, con costes
+  reales de `costs.md`. IS 2021-01-01 a 2024-12-31; OOS 2025-01-01 a 2026-11-30, usado una sola vez.
+  Elige zonas estables de parámetros, no picos.
 - Estrés: spread +50%, y los periodos de crisis disponibles.
 - El EA debe volcar a CSV `time,balance,equity` (ver strategy-spec.md) para la fase 4.
 - `scripts/tester.ini.template` sirve de base para lanzar el tester por línea de comandos.

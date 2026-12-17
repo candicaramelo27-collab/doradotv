@@ -7,3 +7,6 @@ Datos de la cuenta real de Axi Select. Sin estos datos no se puede aprobar ning�
 |  |  |  |  |  |  |  |
 
 Notas: indicar la fuente y si el spread es medio o típico.
+
+Fuentes: Centinela y AlgoTap. Estos costes se aplican al símbolo personalizado
+(los datos de Dukascopy/Darwinex traen sus propios spreads, que no son los de Axi).
