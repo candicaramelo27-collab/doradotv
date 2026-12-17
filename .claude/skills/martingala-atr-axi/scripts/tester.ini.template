@@ -1,0 +1,20 @@
+; Plantilla para lanzar el Strategy Tester de MT5 desde la línea de comandos:
+;   terminal64.exe /config:tester.ini
+; Verifica cada clave en tu terminal antes de fiarte (no se ha ejecutado aquí).
+[Tester]
+Expert=NOMBRE_DEL_EA
+ExpertParameters=archivo.set
+Symbol=EURGBP
+Period=H1
+; 4 = Every tick based on real ticks
+Model=4
+FromDate=2018.01.01
+ToDate=2026.12.01
+Deposit=5500
+Currency=USD
+Leverage=100
+Optimization=0
+Visual=0
+Report=informe_NOMBRE
+ReplaceReport=1
+ShutdownTerminal=1
